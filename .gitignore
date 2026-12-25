@@ -1,0 +1,6 @@
+node_modules/
+dist/
+release/
+*.log
+输出.js
+/result.js

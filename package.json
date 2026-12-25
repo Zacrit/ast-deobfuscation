@@ -1,0 +1,66 @@
+{
+  "name": "ast-deobfuscation",
+  "version": "1.1.0",
+  "description": "基于 Babel AST 的 jsjiami 混淆代码还原工具：字符串解密、花指令函数/属性还原、控制流平坦化还原、死代码剔除",
+  "main": "electron/main.js",
+  "scripts": {
+    "start": "node main.js",
+    "deobfuscate": "node main.js",
+    "test": "node test/run-tests.js",
+    "ui": "electron .",
+    "ui:dir": "electron-builder --win --x64 --dir",
+    "dist:ui": "electron-builder --win portable --x64"
+  },
+  "keywords": [
+    "ast",
+    "deobfuscation",
+    "babel",
+    "jsjiami"
+  ],
+  "author": "Zacrit",
+  "license": "ISC",
+  "engines": {
+    "node": ">=18"
+  },
+  "packageManager": "pnpm@10.30.3",
+  "dependencies": {
+    "@babel/generator": "^7.29.8",
+    "@babel/parser": "^7.29.8",
+    "@babel/traverse": "^7.29.8",
+    "@babel/types": "^7.29.8"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.zacrit.astdeobfuscation",
+    "productName": "AST 解混淆工作台",
+    "copyright": "Copyright © 2026 Zacrit",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "electron/**/*",
+      "lib/**/*",
+      "plugins/**/*",
+      "utils/**/*",
+      "main.js",
+      "package.json"
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "ast-deobfuscation-${version}-portable.exe"
+    }
+  }
+}

@@ -1,6 +1,6 @@
 {
   "name": "ast-deobfuscation",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "基于 Babel AST 的 jsjiami 混淆代码还原工具：字符串解密、花指令函数/属性还原、控制流平坦化还原、死代码剔除",
   "main": "electron/main.js",
   "scripts": {

@@ -5,6 +5,23 @@ const traverse = require('@babel/traverse').default;
 const types = require('@babel/types');
 const logger = require('../utils/logger');
 
+// 控制流平坦化还原后遗留、且不再被引用的状态顺序表：
+//   var _0x123 = "5|0|4|2|3|1"["split"]("|");
+// 字面量字符串的 split("|") 不依赖外部状态，可以安全当作无副作用初始化删除。
+function isLiteralSplitOrder(node) {
+  if (!types.isCallExpression(node)) return false;
+  if (node.arguments.length !== 1 || !types.isStringLiteral(node.arguments[0])) return false;
+  if (node.arguments[0].value !== '|') return false;
+  const callee = node.callee;
+  if (!types.isMemberExpression(callee)) return false;
+  if (!types.isStringLiteral(callee.object)) return false;
+  const prop = callee.property;
+  const propName = callee.computed
+    ? (types.isStringLiteral(prop) ? prop.value : null)
+    : (types.isIdentifier(prop) ? prop.name : null);
+  return propName === 'split';
+}
+
 // 重新生成并解析一份干净 AST（保留原 File 对象引用，只替换 program），清掉 Babel 残留的旧路径/旧作用域
 function refreshAst(ast) {
   const code = generate(ast, { comments: false, jsescOption: { minimal: true } }).code;
@@ -96,7 +113,7 @@ function makeUnusedVisitor(onChange) {
         if (!binding || binding.referenced || binding.constantViolations.length) return;
 
         const init = path.get('init');
-        if (init.node && !init.isPure()) return; // var x = someCall() 保留
+        if (init.node && !init.isPure() && !isLiteralSplitOrder(init.node)) return; // var x = someCall() 保留
 
         const parent = path.parentPath; // VariableDeclaration
         if (!parent || parent.removed) return;

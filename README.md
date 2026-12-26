@@ -36,7 +36,7 @@ pnpm ui
 # 仅生成免安装目录 release/win-unpacked 用于快速验证
 pnpm ui:dir
 
-# 打包 Windows x64 便携版单文件：release/ast-deobfuscation-1.1.0-portable.exe
+# 打包 Windows x64 便携版单文件：release/ast-deobfuscation-1.1.1-portable.exe
 pnpm dist:ui
 ```
 
@@ -46,9 +46,9 @@ pnpm dist:ui
 
 ```powershell
 # 验证核心 worker（写出 JSON 结果）
-.\release\ast-deobfuscation-1.1.0-portable.exe --smoke-test="$env:TEMP\smoke.json"
+.\release\ast-deobfuscation-1.1.1-portable.exe --smoke-test="$env:TEMP\smoke.json"
 # 验证界面全链路（加载页面、点击还原、截图并写出 JSON）
-.\release\ast-deobfuscation-1.1.0-portable.exe --ui-smoke-test="$env:TEMP\ui-smoke"
+.\release\ast-deobfuscation-1.1.1-portable.exe --ui-smoke-test="$env:TEMP\ui-smoke"
 ```
 
 ## 处理流程
@@ -107,15 +107,15 @@ pnpm dist:ui
 各插件只在能够确认语义等价时才改写，不确定的情况一律跳过：
 
 - `mergeMemberAssignments`：只合并与 `var obj = {...}` 同一语句列表、位于声明之后、且所有读取都在最后一次写入之后的成员赋值；函数体/循环体里的赋值不提升。
-- `restoreAlias`：替换前校验引用处解析到的绑定仍是原绑定，同名变量遮蔽时不替换；带环检测。
+- `restoreAlias`：替换前校验引用处解析到的绑定仍是原绑定，同名变量遮蔽时不替换；目标变量在作用域内被重新赋值时跳过内联（避免 `var t = a; a = b; b = t;` 被错误展开成 `a = b; b = a;`）；带环检测。
 - `restoreFlowerString`：只还原原始字面量；函数值需无 `this` / `arguments` / `super` / 自由变量，且只能出现在直接调用位置；数组/对象/正则等共享状态不还原；写入目标（赋值左值、自增、`delete`、解构目标）不替换。
 - `restoreFlowerFunc` / `restoreFlowerFuncSpecial`：每个形参最多引用一次；引用 0 次时实参必须无副作用；带 `this`/`arguments` 等不内联；栈壳变体要求 `finally` 为 `stack.pop()`、push/var 初始化纯表达式、`return` 不引用栈。参数绑定路径若因内层先替换而过期，会先重新 crawl 作用域校验路径存活。
 - `restoreControlFlow`：仅处理 `while(true)` + 单层 `switch(seq[i++])`；校验计数器初始为 0 且只在判别式自增、case 无 `default`/重复键/fallthrough、无带标签跳转或跳出外层循环的嵌套 continue/break、状态表与 case 完全匹配。
-- `removeDeadCode`：常量条件要求判定表达式无副作用；保留函数声明提升；每轮拆成「分支替换 → 重新解析 → 删除未引用声明」，避免刚移出 `if` 块的函数声明被旧作用域缓存误删。
+- `removeDeadCode`：常量条件要求判定表达式无副作用；保留函数声明提升；每轮拆成「分支替换 → 重新解析 → 删除未引用声明」，避免刚移出 `if` 块的函数声明被旧作用域缓存误删；额外识别并删除控制流还原后遗留、且无人引用的字符串 `.split("|")` 状态顺序表。最终生成前还会把语句位置上的逗号表达式拆成独立语句，提升可读性。
 
 ## 测试
 
-`node test/run-tests.js` 共 30 项用例，覆盖各插件的正反例，以及：
+`node test/run-tests.js` 共 32 项用例，覆盖各插件的正反例，以及：
 
 - 合成样本端到端：CLI 跑完后在 `vm` 中执行产物，校验解密结果、花指令内联、控制流顺序与函数调用结果。
 - 真实样本 `混淆.js` 端到端：产物从 973,201 字符降到约 13 万字符，4103 个 `_0x56ae(...)` 全部还原并清理脚手架；在 `vm` 中加载业务部分后验证 JSEncrypt 公钥加密/私钥解密 roundtrip 一致。

@@ -124,6 +124,14 @@ test('restoreAlias: 别名环不会死循环，重新赋值的别名不处理', 
   assert.ok(reassigned.includes('console.log(a);'), reassigned);
 });
 
+test('restoreAlias: 目标变量随后被重新赋值时不能内联（变量交换回归）', () => {
+  const src = 'var a = 1, b = 2; var t = a; a = b; b = t; console.log(a, b);';
+  const out = runPlugin(src, restoreAlias).code;
+  assert.ok(out.includes('var t = a'), '应保留临时变量声明: ' + out);
+  assert.ok(out.includes('b = t'), 'b 应赋值为临时变量而不是已改写的 a: ' + out);
+  assert.strictEqual(vm.runInNewContext('(function () { ' + out + ' return JSON.stringify([a, b]); })()'), '[2,1]');
+});
+
 // ---------------- restoreFlowerString ----------------
 test('restoreFlowerString: 原始字面量属性还原（点号与计算成员）', () => {
   const out = runPlugin(
@@ -329,6 +337,20 @@ test('removeDeadCode: if 里的函数声明移出后不能被误删（回归）'
   assert.strictEqual(result, 2);
 });
 
+test('removeDeadCode: 删除控制流还原后遗留且未引用的状态顺序表（回归）', () => {
+  const src = 'function f() { var order = "1|0"["split"]("|"); var dot = "0|1".split("|"); return 42; } console.log(f());';
+  const ast = parse(src);
+  eliminateDeadCode(ast);
+  const code = generate(ast).code;
+  assert.ok(!code.includes('split'), '未引用的状态顺序表应删除: ' + code);
+  assert.strictEqual(vm.runInNewContext(code + '; f();'), 42);
+  // 被引用的顺序表不能删
+  const usedAst = parse('var order = "1|0"["split"]("|"); console.log(order);');
+  eliminateDeadCode(usedAst);
+  const usedCode = generate(usedAst).code;
+  assert.ok(usedCode.includes('split'), '仍被引用的顺序表必须保留: ' + usedCode);
+});
+
 // ---------------- decryptString ----------------
 test('decryptString: 合成 jsjiami 解密脚手架还原 + 清理', () => {
   const src = [
@@ -429,6 +451,16 @@ test('端到端 CLI: 真实样本 混淆.js 全流程产出干净且 JSEncrypt �
   const dec = new JSEncrypt();
   dec.setPrivateKey(privateKey.export({ type: 'pkcs8', format: 'pem' }));
   assert.strictEqual(dec.decrypt(cipher), msg);
+
+  // 导出的公私钥必须能被标准库解析且与输入一致（回归：避免 ASN.1 / OID 编码被错误改写）
+  assert.strictEqual(
+    crypto.createPublicKey(enc.getPublicKey()).export({ type: 'spki', format: 'pem' }),
+    publicKey.export({ type: 'spki', format: 'pem' })
+  );
+  assert.strictEqual(
+    crypto.createPrivateKey(dec.getPrivateKey()).export({ type: 'pkcs8', format: 'pem' }),
+    privateKey.export({ type: 'pkcs8', format: 'pem' })
+  );
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 

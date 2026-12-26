@@ -23,6 +23,11 @@ function solveIdentifierName(path, visiting) {
   const initName = init.name;
   const originalInitBinding = path.scope.getBinding(initName); // 全局变量时可能为 undefined
 
+  // 目标变量在作用域内被重新赋值时不能内联：
+  //   var t = a; a = b; b = t;  → 直接换成 a 会变成 a = b; b = a;，丢掉交换语义。
+  // 这里保守要求目标绑定没有任何赋值操作，否则跳过该别名。
+  if (originalInitBinding && originalInitBinding.constantViolations.length !== 0) return;
+
   visiting.add(path.node);
 
   // ① 先递归处理「把当前别名再赋给下一层别名」的声明

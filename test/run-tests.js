@@ -25,6 +25,7 @@ const restoreFlowerFunc = require(path.join(ROOT, 'plugins', 'restoreFlowerFunc'
 const restoreFlowerFuncSpecial = require(path.join(ROOT, 'plugins', 'restoreFlowerFuncSpecial'));
 const restoreControlFlow = require(path.join(ROOT, 'plugins', 'restoreControlFlow'));
 const { eliminateDeadCode } = require(path.join(ROOT, 'plugins', 'removeDeadCode'));
+const removeAntiDebug = require(path.join(ROOT, 'plugins', 'removeAntiDebug'));
 
 function parse(code) {
   return parser.parse(code, { sourceType: 'script' });
@@ -351,6 +352,58 @@ test('removeDeadCode: 删除控制流还原后遗留且未引用的状态顺序�
   assert.ok(usedCode.includes('split'), '仍被引用的顺序表必须保留: ' + usedCode);
 });
 
+// ---------------- removeAntiDebug ----------------
+test('removeAntiDebug: 移除 jsjiami 版本/自校验壳、debugger 死循环函数、定时器与版本号', () => {
+  const src = [
+    ';var encode_version = "jsjiami.com.v5";',
+    '(function (_a) {',
+    '  var helper = function () { return function (f, x) { if (x) { var r = x.apply(f, arguments); x = null; return r; } }; }();',
+    '  var check = helper(this, function () {',
+    '    var rec1 = function (s) { if (s.indexOf(false)) rec2(s); };',
+    '    var rec2 = function (s) { if (s.indexOf("true"[3]) !== 3) rec1(s); };',
+    '    rec1("indexOf");',
+    '  });',
+    '  check();',
+    '  _a["alert"]("删除版本号，js会定期弹窗");',
+    '})(window);',
+    'function debugFn(arg) {',
+    '  function walk(i) {',
+    '    if (typeof i === "string") { var f = function () { while (true) {} }; return f(); }',
+    '    debugger;',
+    '    walk(++i);',
+    '  }',
+    '  try { if (arg) { return walk; } else { walk(0); } } catch (e) {}',
+    '}',
+    'setInterval(function () { debugFn(); }, 4000);',
+    'encode_version = "jsjiami.com.v5";',
+    'globalThis.__result = 42;',
+  ].join('\n');
+  const out = runPlugin(src, removeAntiDebug).code;
+  assert.ok(!out.includes('jsjiami'), out);
+  assert.ok(!out.includes('encode_version'), out);
+  assert.ok(!out.includes('debugger'), out);
+  assert.ok(!out.includes('setInterval'), out);
+  assert.ok(!out.includes('debugFn'), out);
+  assert.ok(out.includes('__result = 42'), out);
+  assert.strictEqual(vm.runInNewContext(out + '; __result;'), 42);
+});
+
+test('removeAntiDebug: 保留普通业务函数、debugger 与定时器', () => {
+  const src = [
+    'function tick() { return 1; }',
+    'function withDebugger() { debugger; return 2; }',
+    'function infiniteButSafe() { debugger; var n = 0; while (true) { if (++n > 2) break; } return n; }',
+    'setInterval(function () { tick(); }, 1000);',
+    '(function () { globalThis.__kept = tick() + withDebugger() + infiniteButSafe(); })();',
+  ].join('\n');
+  const out = runPlugin(src, removeAntiDebug).code;
+  assert.ok(out.includes('function tick()'), out);
+  assert.ok(out.includes('debugger'), out);
+  assert.ok(out.includes('setInterval'), out);
+  assert.ok(out.includes('withDebugger'), out);
+  assert.ok(out.includes('infiniteButSafe'), out);
+});
+
 // ---------------- decryptString ----------------
 test('decryptString: 合成 jsjiami 解密脚手架还原 + 清理', () => {
   const src = [
@@ -431,15 +484,17 @@ test('端到端 CLI: 真实样本 混淆.js 全流程产出干净且 JSEncrypt �
   assert.ok(!code.includes('_0x56ae'), '残留字符串解密函数');
   assert.ok(!/while\s*\(\s*true\s*\)\s*\{(?:\s|\n)*switch/.test(code), '残留 while-switch 平坦化');
   assert.ok(code.includes('JSEncrypt'), '业务代码 JSEncrypt 应保留');
-
-  // 截取到业务代码结束（jsjiami 反调试壳依赖原始转义，清洗后会触发自检递归，测试只验证业务部分）
+  assert.ok(!code.includes('jsjiami'), '反调试版本检测壳应被清理');
+  assert.ok(!code.includes('encode_version'), '版本号标记应被清理');
+  assert.ok(!/\bdebugger\s*;/.test(code), '反调试 debugger 应被清理');
   const cut = code.indexOf('window["decrypt"]');
   assert.ok(cut > 0, '应保留 window.decrypt 入口');
-  const biz = code.slice(0, code.indexOf('\n', cut));
+
+  // 反调试壳应已被清理，整段产物直接执行不会出现自检无限递归
   const sandbox = { console, navigator: { appName: 'Netscape', userAgent: 'Mozilla/5.0' }, global: [] };
   vm.createContext(sandbox);
   vm.runInContext('var window = this; var self = this;', sandbox);
-  vm.runInContext(biz, sandbox, { timeout: 5000 });
+  vm.runInContext(code, sandbox, { timeout: 5000 });
   const JSEncrypt = vm.runInContext('window.JSEncrypt', sandbox);
   assert.strictEqual(typeof JSEncrypt, 'function');
   const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 1024 });

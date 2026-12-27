@@ -17,6 +17,7 @@ const STAGES = [
   { key: '11. restoreControlFlow', name: '收尾控制流还原', desc: '清理后再次还原' },
   { key: '11b. restoreFlowerFunc', name: '收尾花指令内联', desc: '清理后再次内联' },
   { key: '12. removeDeadCode', name: '收尾死代码剔除', desc: '固定点收敛' },
+  { key: '13. removeAntiDebug', name: '反调试壳清理', desc: '移除自校验 / debugger / 定时器壳' },
 ];
 
 const SAMPLE_CODE = [

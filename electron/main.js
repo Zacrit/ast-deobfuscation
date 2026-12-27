@@ -47,7 +47,7 @@ async function runUiSmokeTest(outDir) {
       if (st.state === '还原完成' || st.state === '还原失败' || st.state === '已取消') {
         report.final = { ...st, outChars: undefined };
         report.outputSample = String(st.outChars || '').slice(0, 400);
-        report.ok = st.state === '还原完成' && st.outLen > 0 && st.stagesDone === 15 && st.runHidden;
+        report.ok = st.state === '还原完成' && st.outLen > 0 && st.stagesDone === 16 && st.runHidden;
         break;
       }
     }

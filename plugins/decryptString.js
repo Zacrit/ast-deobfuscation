@@ -17,7 +17,7 @@ function getState(programPath) {
   } catch (e) {
     logger.warn('字符串解密器提取失败，跳过解密：' + e.message);
   }
-  const state = info ? { info, cache: new Map() } : null;
+  const state = info ? { info, cache: new Map(), broken: false } : null;
   stateByProgram.set(key, state);
   return state;
 }
@@ -89,6 +89,7 @@ const decryptString = {
     if (!programPath) return;
     const state = getState(programPath);
     if (!state || callee.name !== state.info.name) return;
+    if (state.broken) return;
 
     const args = path.node.arguments;
     if (args.length !== 2) return;
@@ -103,6 +104,13 @@ const decryptString = {
       try {
         value = state.info.decrypt(indexArg.value, keyArg.value);
       } catch (e) {
+        const timeout = e && (e.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT' || /Script execution timed out/i.test(String(e.message || '')));
+        if (timeout) {
+          // 解密函数在沙箱里死循环：标记后跳过同一阶段的所有后续调用，保留脚手架，避免拖死整个工序
+          state.broken = true;
+          logger.warn('字符串解密超时，跳过剩余解密调用并保留解密脚手架：' + path.toString());
+          return;
+        }
         logger.warn('字符串解密失败，跳过：' + path.toString() + ' -> ' + e.message);
         return;
       }

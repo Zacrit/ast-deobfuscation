@@ -36,9 +36,11 @@ pnpm ui
 # 仅生成免安装目录 release/win-unpacked 用于快速验证
 pnpm ui:dir
 
-# 打包 Windows x64 便携版单文件：release/ast-deobfuscation-1.1.1-portable.exe
+# 打包 Windows x64 便携版单文件：release/ast-deobfuscation-1.1.3-portable.exe
 pnpm dist:ui
 ```
+
+> **启动注意**：在部分 Windows 11（如 25H2）环境下，Electron 31 启动时会因 Chromium 沙箱初始化失败直接退出（事件日志异常码 `0x80000003`），需要显式带 `--no-sandbox` 启动。打包目录 `release/` 下已附带 `启动 AST 解混淆工作台.bat` / `.lnk`（自动加 `--no-sandbox` 并使用本地 `user-data` 目录），请优先双击它启动；命令行调用 exe 时也请自行加 `--no-sandbox`。
 
 界面支持：打开文件（Ctrl+O）、拖拽 `.js`/`.txt`、载入内置示例、清空、复制结果、导出 `.js`（Ctrl+S）、`Ctrl+Enter` 开始还原、运行中取消。
 
@@ -46,9 +48,9 @@ pnpm dist:ui
 
 ```powershell
 # 验证核心 worker（写出 JSON 结果）
-.\release\ast-deobfuscation-1.1.1-portable.exe --smoke-test="$env:TEMP\smoke.json"
+.\release\ast-deobfuscation-1.1.3-portable.exe --smoke-test="$env:TEMP\smoke.json"
 # 验证界面全链路（加载页面、点击还原、截图并写出 JSON）
-.\release\ast-deobfuscation-1.1.1-portable.exe --ui-smoke-test="$env:TEMP\ui-smoke"
+.\release\ast-deobfuscation-1.1.3-portable.exe --ui-smoke-test="$env:TEMP\ui-smoke"
 ```
 
 ## 处理流程
@@ -60,7 +62,7 @@ pnpm dist:ui
 | ②b 字面量规范化 | `plugins/simplifyLiteral.js` | 还原 `0x/0b/0o`、数字分隔符、`\x`/`\u` 转义 |
 | ③ 花指令属性 | `plugins/restoreFlowerString.js` | 对象属性引用还原成字面量 / 自包含函数 |
 | ④ 别名还原 | `plugins/restoreAlias.js` | 还原 `var a = b` 形式的标识符别名链 |
-| ⑤ 字符串解密 | `plugins/decryptString.js` + `plugins/decrypt.js` | 在 `vm` 沙箱里单独求值解密函数，替换双参解密调用并清理脚手架 |
+| ⑤ 字符串解密 | `plugins/decryptString.js` + `plugins/decrypt.js` | 在 `vm` 沙箱里单独求值解密函数，替换双参解密调用并清理脚手架；支持自动去壳控制台复制的带引号字符串；沙箱内用紧凑单行源码生成，让 `Function.prototype.toString` 格式自校验在原生 `RegExp` 下真实通过（不篡改 `RegExp.prototype.test`），每次调用带超时兜底，超时则跳过并保留脚手架不挂死 |
 | ⑥ 二次折叠/花指令 | `constantFold` + `restoreFlowerString` | 处理解密后才能还原的表达式和计算属性键 |
 | ⑦ 花指令函数 | `plugins/restoreFlowerFunc.js` | `(function(a,b){return a+b;})(1,2)` 内联为 `1+2` |
 | ⑧ 控制流平坦化 | `plugins/restoreControlFlow.js` | 还原 `while(true)+switch("x\|y").split("\|")` 状态机 |

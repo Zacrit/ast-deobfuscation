@@ -4,6 +4,11 @@ const vm = require('vm');
 const generate = require('@babel/generator').default;
 const types = require('@babel/types');
 
+// 单次解密调用/初始化求值的超时时间。混淆器会在解密函数首次调用时插入反调试死循环，
+// 非原始排版（例如被格式化过）会触发它，必须用 vm 超时兜底，不能让整个解混淆卡死。
+const SETUP_TIMEOUT_MS = 3000;
+const CALL_TIMEOUT_MS = 500;
+
 // 递归收集节点里出现的所有标识符名
 function collectIdentifierNames(node) {
   const names = new Set();
@@ -95,17 +100,42 @@ function createDecryptor(programPath) {
   // 4) 沙箱求值：只放数组 + 解密函数。
   //    不直接执行轮转 IIFE，因为它内部的反调试分支在非原始排版下会死循环；
   //    这里按它的效果手动轮转数组，并提前把 once 置 true 跳过反调试分支。
-  const sandboxCode = [
-    `var ${arrayDecl.name} = ${generate(arrayDecl.node).code};`,
-    `for (var __rot = 0; __rot < ${rotations}; __rot++) ${arrayDecl.name}.push(${arrayDecl.name}.shift());`,
-    `var ${chosen.name} = ${generate(chosen.fnNode).code};`,
-    `${chosen.name}['once'] = true;`,
-    `${chosen.name};`,
-  ].join('\n');
+  //
+  //    有些变体（例如 `$b['aHzLrY']` / `$b['MnlAmT']` 标记的版本）在解密函数首次调用时
+  //    用 Function.prototype.toString 做格式自校验，要求函数源码是单行紧凑格式
+  //    （jsjiami 原始产物即压缩单行）。这里用 compact 方式生成沙箱源码，让嵌套的
+  //    `function(){return'newState';}` 保持单行，自校验在原生 RegExp 下真实通过。
+  //    不再覆盖 RegExp.prototype.test 来强行改分支——那可能在别的样本里把真实业务
+  //    逻辑带进错误分支。每次调用仍用 vm 超时兜底；若仍超时，由 decryptString 标记
+  //    broken 并保留脚手架，而不是猜一个结果。
+  const COMPACT_GENERATE = { compact: true, comments: false };
+  function buildRunner() {
+    const sandboxCode = [
+      `var ${arrayDecl.name} = ${generate(arrayDecl.node, COMPACT_GENERATE).code};`,
+      `for (var __rot = 0; __rot < ${rotations}; __rot++) ${arrayDecl.name}.push(${arrayDecl.name}.shift());`,
+      `var ${chosen.name} = ${generate(chosen.fnNode, COMPACT_GENERATE).code};`,
+      `${chosen.name}['once'] = true;`,
+      `var __safeDecrypt = function (index, key) { return ${chosen.name}(index, key); };`,
+      '__safeDecrypt;',
+    ]
+      .filter(Boolean)
+      .join('\n');
+    const sandbox = vm.createContext({});
+    const safeDecrypt = vm.runInContext(sandboxCode, sandbox, { timeout: SETUP_TIMEOUT_MS });
+    if (typeof safeDecrypt !== 'function') return null;
+    return {
+      call(index, key) {
+        const code = `__safeDecrypt(${JSON.stringify(index)}, ${JSON.stringify(key)})`;
+        return vm.runInContext(code, sandbox, { timeout: CALL_TIMEOUT_MS });
+      },
+    };
+  }
 
-  const sandbox = vm.createContext({});
-  const decrypt = vm.runInContext(sandboxCode, sandbox, { timeout: 3000 });
-  if (typeof decrypt !== 'function') return null;
+  const runner = buildRunner();
+  if (!runner) return null;
+  const decrypt = function (index, key) {
+    return runner.call(index, key);
+  };
 
   return {
     name: chosen.name,

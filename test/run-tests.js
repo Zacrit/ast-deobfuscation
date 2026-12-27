@@ -26,6 +26,7 @@ const restoreFlowerFuncSpecial = require(path.join(ROOT, 'plugins', 'restoreFlow
 const restoreControlFlow = require(path.join(ROOT, 'plugins', 'restoreControlFlow'));
 const { eliminateDeadCode } = require(path.join(ROOT, 'plugins', 'removeDeadCode'));
 const removeAntiDebug = require(path.join(ROOT, 'plugins', 'removeAntiDebug'));
+const { deobfuscate, normalizeSource } = require(path.join(ROOT, 'lib', 'deobfuscate'));
 
 function parse(code) {
   return parser.parse(code, { sourceType: 'script' });
@@ -433,6 +434,69 @@ test('decryptString: 仍有解不掉的调用点时保留解密脚手架', () =>
   assert.ok(out.includes('var y = "a";'), out);
   assert.ok(out.includes('dec(key, "k")'), out);
   assert.ok(out.includes('var dec = function'), out);
+});
+
+test('decryptString: 紧凑单行生成让 Function.toString 自校验用原生 RegExp 自然通过', () => {
+  const src = [
+    'var arr = ["a", "b"];',
+    '(function (a, n) { while (--n) a.push(a.shift()); })(arr, 0);',
+    'var dec = function (i, k) {',
+    '  if (dec.__ready === undefined) {',
+    '    var box = function () {',
+    '      this.mnakhj = function () {',
+    "        return 'newState';",
+    '      };',
+    '    };',
+    '    box.prototype.check = function () {',
+    String.raw`      var ok = new RegExp("\\w+ *\\( *\\) *{\\w+ *['|\"].+['|\"];? *}").test(this.mnakhj.toString());`,
+    '      if (!ok) { while (true) {} }',
+    // 沙箱里必须是原生 RegExp：x.test('y') 应为 false；若再有人覆盖 test 强行返回 true，这里会死循环超时
+    '      if (new RegExp("x").test("y")) { while (true) {} }',
+    '    };',
+    '    new box().check();',
+    '    dec.__ready = true;',
+    '  }',
+    '  i = i - 0; return arr[i] + k;',
+    '};',
+    'var out = dec("0x1", "X");',
+  ].join('\n');
+  const start = Date.now();
+  const out = runPlugin(src, decryptString).code;
+  const elapsed = Date.now() - start;
+  assert.ok(out.includes('var out = "bX";'), out);
+  assert.ok(!out.includes('dec('), out);
+  assert.ok(!out.includes('while'), out);
+  assert.ok(elapsed < 2000, '紧凑模式应一次通过，不应触发超时: ' + elapsed);
+});
+
+test('decryptString: 解密函数永久死循环时超时降级不挂死并保留脚手架', () => {
+  const src = [
+    'var arr = ["a", "b"];',
+    '(function (a, n) { while (--n) a.push(a.shift()); })(arr, 0);',
+    'var dec = function (i, k) { while (true) {} return arr[i] + k; };',
+    'var safe = 1;',
+    'var out = dec("0x0", "k");',
+  ].join('\n');
+  const start = Date.now();
+  const out = runPlugin(src, decryptString).code;
+  const elapsed = Date.now() - start;
+  assert.ok(out.includes('dec("0x0", "k")'), out);
+  assert.ok(out.includes('var dec = function'), out);
+  assert.ok(out.includes('var safe = 1'), out);
+  assert.ok(elapsed >= 300, '应真实进入沙箱调用并等到超时，而不是跳过: ' + elapsed);
+  assert.ok(elapsed < 5000, '耗时过长: ' + elapsed);
+});
+
+test('输入规范化: 控制台带引号字符串自动去壳反转义，普通代码不变', () => {
+  const inner = 'var $a = [\'\\x46\'];\nconsole.log("ok", $a);';
+  assert.strictEqual(normalizeSource(JSON.stringify(inner)), inner);
+  assert.strictEqual(normalizeSource('  ' + JSON.stringify(JSON.stringify(inner)) + '  '), inner);
+  const singleQuoted = "'" + inner.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\n/g, '\\n') + "'";
+  assert.strictEqual(normalizeSource(singleQuoted), inner);
+  assert.strictEqual(normalizeSource('var a = 1;'), 'var a = 1;');
+  assert.strictEqual(normalizeSource(JSON.stringify('hello world')), JSON.stringify('hello world'));
+  const res = deobfuscate(JSON.stringify('var a = 1 + 2; globalThis.__out = a;'));
+  assert.ok(res.code.includes('var a = 3;') && res.code.includes('globalThis.__out = a;'), res.code);
 });
 
 // ---------------- 端到端 ----------------
